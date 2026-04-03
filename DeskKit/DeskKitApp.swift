@@ -9,9 +9,11 @@ import SwiftUI
 
 @main
 struct DeskKitApp: App {
+    @StateObject private var drumEngine = DrumEngine()
+    
     var body: some Scene {
         MenuBarExtra("🥁", systemImage: "") {
-            MenuBarView()
+            MenuBarView(drumEngine: drumEngine)
         }
         .menuBarExtraStyle(.window)
     }

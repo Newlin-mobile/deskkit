@@ -30,10 +30,8 @@ enum DrumKit: String, CaseIterable {
 }
 
 struct MenuBarView: View {
-    @StateObject private var tapDetector = TapDetector()
-    @State private var soundGenerator = SoundGenerator()
+    @ObservedObject var drumEngine: DrumEngine
     
-    @State private var beatCount = 0
     @State private var showFlash = false
     @State private var sensitivity: Double = 1.0 // 0=Low, 1=Medium, 2=High
     @State private var selectedKit: DrumKit = .rock
@@ -60,37 +58,93 @@ struct MenuBarView: View {
             .frame(height: 100)
             
             // Status text
-            Text(tapDetector.isRunning ? "Tap your desk! 🥁" : "Paused")
-                .font(.headline)
-                .foregroundColor(.white)
+            VStack(spacing: 4) {
+                if drumEngine.isMicEnabled || drumEngine.isTrackpadEnabled {
+                    if drumEngine.isMicEnabled {
+                        Text("Tap your desk! 🥁")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.8))
+                    }
+                    if drumEngine.isTrackpadEnabled {
+                        Text("Tap trackpad! 🖱")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.8))
+                    }
+                } else {
+                    Text("All inputs disabled")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                }
+            }
             
             // Beat counter
-            Text("\(beatCount) beats")
+            Text("\(drumEngine.beatCount) beats")
                 .font(.caption)
                 .foregroundColor(.white.opacity(0.6))
             
             Divider()
                 .background(Color.white.opacity(0.2))
             
-            // Sensitivity slider
+            // Input toggles
             VStack(alignment: .leading, spacing: 8) {
-                Text("Sensitivity")
+                Text("Input")
                     .font(.subheadline)
                     .foregroundColor(.white.opacity(0.8))
                 
-                HStack {
-                    Text("Low")
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.6))
-                    
-                    Slider(value: $sensitivity, in: 0...2, step: 1)
-                        .onChange(of: sensitivity) { _, newValue in
-                            updateThreshold(newValue)
+                HStack(spacing: 12) {
+                    // Mic toggle
+                    VStack(spacing: 4) {
+                        Toggle(isOn: $drumEngine.isMicEnabled) {
+                            Text("🎤 Mic")
+                                .font(.caption)
+                                .foregroundColor(.white)
                         }
+                        .toggleStyle(.switch)
+                        .tint(.green)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(8)
+                    .background(drumEngine.isMicEnabled ? Color.green.opacity(0.2) : Color.white.opacity(0.05))
+                    .cornerRadius(8)
                     
-                    Text("High")
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.6))
+                    // Trackpad toggle
+                    VStack(spacing: 4) {
+                        Toggle(isOn: $drumEngine.isTrackpadEnabled) {
+                            Text("🖱 Trackpad")
+                                .font(.caption)
+                                .foregroundColor(.white)
+                        }
+                        .toggleStyle(.switch)
+                        .tint(.blue)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(8)
+                    .background(drumEngine.isTrackpadEnabled ? Color.blue.opacity(0.2) : Color.white.opacity(0.05))
+                    .cornerRadius(8)
+                }
+            }
+            
+            // Sensitivity slider (for mic only)
+            if drumEngine.isMicEnabled {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Mic Sensitivity")
+                        .font(.subheadline)
+                        .foregroundColor(.white.opacity(0.8))
+                    
+                    HStack {
+                        Text("Low")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.6))
+                        
+                        Slider(value: $sensitivity, in: 0...2, step: 1)
+                            .onChange(of: sensitivity) { _, newValue in
+                                updateThreshold(newValue)
+                            }
+                        
+                        Text("High")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.6))
+                    }
                 }
             }
             
@@ -111,20 +165,6 @@ struct MenuBarView: View {
             Divider()
                 .background(Color.white.opacity(0.2))
             
-            // Toggle button
-            Button(action: toggleListening) {
-                HStack {
-                    Image(systemName: tapDetector.isRunning ? "stop.circle.fill" : "play.circle.fill")
-                    Text(tapDetector.isRunning ? "Stop" : "Start Listening")
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(tapDetector.isRunning ? Color.red : Color.green)
-                .foregroundColor(.white)
-                .cornerRadius(8)
-            }
-            .buttonStyle(.plain)
-            
             // Quit button
             Button(action: quit) {
                 Text("Quit DeskKit")
@@ -138,8 +178,14 @@ struct MenuBarView: View {
         .frame(width: 280)
         .background(backgroundColor)
         .onAppear {
-            setupTapDetector()
             updateThreshold(sensitivity)
+        }
+        .onChange(of: drumEngine.lastHit) { _, _ in
+            // Flash animation on any hit from either input
+            showFlash = true
+            withAnimation(.spring(response: 0.1, dampingFraction: 0.5)) {
+                showFlash = false
+            }
         }
         .alert("Microphone Permission Needed", isPresented: $showPermissionAlert) {
             Button("OK", role: .cancel) { }
@@ -148,44 +194,14 @@ struct MenuBarView: View {
         }
     }
     
-    private func setupTapDetector() {
-        tapDetector.onTap = { sound, intensity in
-            handleTap(sound: sound, intensity: intensity)
-        }
-    }
-    
-    private func handleTap(sound: DrumSound, intensity: Float) {
-        beatCount += 1
-        soundGenerator.play(sound: sound, intensity: intensity)
-        
-        // Flash animation
-        showFlash = true
-        withAnimation(.spring(response: 0.1, dampingFraction: 0.5)) {
-            showFlash = false
-        }
-    }
-    
-    private func toggleListening() {
-        if tapDetector.isRunning {
-            tapDetector.stop()
-        } else {
-            do {
-                try tapDetector.start()
-            } catch {
-                permissionError = error.localizedDescription
-                showPermissionAlert = true
-            }
-        }
-    }
-    
     private func updateThreshold(_ value: Double) {
         switch value {
         case 0:
-            tapDetector.threshold = 0.25 // Low sensitivity
+            drumEngine.sensitivity = 0.25 // Low sensitivity
         case 1:
-            tapDetector.threshold = 0.18 // Medium
+            drumEngine.sensitivity = 0.18 // Medium
         default:
-            tapDetector.threshold = 0.10 // High sensitivity
+            drumEngine.sensitivity = 0.10 // High sensitivity
         }
     }
     
@@ -195,5 +211,5 @@ struct MenuBarView: View {
 }
 
 #Preview {
-    MenuBarView()
+    MenuBarView(drumEngine: DrumEngine())
 }
